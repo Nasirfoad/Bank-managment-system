@@ -1,0 +1,128 @@
+# Bank Management System
+
+A beginner-friendly desktop banking project built with Python, Tkinter, SQLite, and object-oriented programming. It is designed as a **university learning demonstration**, not as software for handling real customers or real money.
+
+## Features
+
+- Administrator sign-in with a salted PBKDF2 password hash.
+- Create customer accounts with unique ten-digit account numbers.
+- Deposit and withdraw Ethiopian Birr (ETB), with validation and balance checks.
+- View account balances and search active accounts by name, phone, or account number.
+- Update customer details and close accounts while preserving their transaction history.
+- View recent transactions and a dashboard summary.
+- Persist data in a local SQLite database.
+
+## Project structure
+
+```text
+BMNGMSYSTM/
+├── bank_app.py                  # Application entry point
+├── banking/
+│   ├── __init__.py
+│   ├── database.py               # SQLite, account rules, and transaction logic
+│   ├── gui.py                    # Login screen and Tkinter dashboard
+│   ├── money.py                  # Exact Birr-to-cents conversion and formatting
+│   └── security.py               # Password hashing and verification
+├── data/                         # Created automatically; contains bank.db
+├── docs/
+│   └── PROJECT_REPORT.md         # Project report, code guide, objectives, and viva
+└── tests/
+    ├── __init__.py
+    └── test_bank_database.py     # Standard-library unit tests
+```
+
+## Requirements
+
+- Python 3.10 or later (the project uses only the Python standard library).
+- Tkinter, which is included with most standard Python installations.
+- VS Code and its Python extension are recommended.
+
+No `pip install` step is required.
+
+## Create and run in VS Code
+
+1. Create or open a folder named `BMNGMSYSTM` in VS Code.
+2. Create the files and folders shown above, then paste in the supplied source code.
+3. Open **Terminal → New Terminal** in VS Code.
+4. Confirm Python is available:
+
+   ```powershell
+   py -3 --version
+   ```
+
+5. (Recommended) Choose **Python: Select Interpreter** from the Command Palette.
+6. Run the program from the project folder:
+
+   ```powershell
+   py -3 bank_app.py
+   ```
+
+   On systems where `py -3` is unavailable, use `python bank_app.py`.
+7. Sign in with the first-run demo credentials:
+
+   ```text
+   Username: bankadmin
+   Password: admin123
+   ```
+
+The database is created automatically at `data/bank.db` the first time the program starts. It is excluded from Git because it contains local account data.
+
+### Set a different first-run administrator password
+
+Before the database is created for the first time, set environment variables in the same PowerShell terminal:
+
+```powershell
+$env:BANK_ADMIN_USERNAME = "myadmin"
+$env:BANK_ADMIN_PASSWORD = "choose-a-strong-password"
+py -3 bank_app.py
+```
+
+The administrator record is created only when the database has no admin records. Changing environment variables later does **not** change an existing administrator password. For a classroom demo, delete the local database file yourself if you want to initialize a fresh demo database; doing so erases its sample accounts and transactions.
+
+## Run the tests
+
+From the project folder:
+
+```powershell
+py -3 -m unittest discover -v
+```
+
+Tests create temporary databases and do not change the app's `data/bank.db`.
+
+## How to test the application manually
+
+1. Sign in using the first-run credentials.
+2. Choose **New account** and enter a name, phone number, address, and opening balance such as `250.00`.
+3. Note the generated account number shown in the confirmation.
+4. Select that customer's row, choose **Deposit**, and enter `50.25`. Check that the balance increases by ETB 50.25.
+5. Choose **Withdraw** and enter `10.00`. Check that the balance decreases by ETB 10.00.
+6. Try a negative amount, zero amount, or withdrawal above the balance. Each should be rejected without changing the balance.
+7. Search by part of the customer's name or account number. Clear the search to display all active customers.
+8. Select the account and update its contact details. Check the transaction tab for the opening, deposit, and withdrawal records.
+9. Close the account and confirm that it disappears from the active customers list but remains in transaction history.
+10. Log out and sign in again. Account data should still be there because it is stored in SQLite.
+
+## Sample output
+
+The desktop application opens with an administrator sign-in screen. After login, the dashboard shows active accounts, total balances, a customer table, and a transaction-history tab. Example confirmation and history values:
+
+```text
+Account created
+Account number: 4839201746
+Customer: Abebe Kebede
+Balance: ETB 250.00
+
+Transaction History
+Type        Amount (ETB)    Balance after (ETB)
+Withdrawal  ETB 10.00       ETB 290.25
+Deposit     ETB 50.25       ETB 300.25
+Opening     ETB 250.00      ETB 250.00
+```
+
+Account numbers and transaction IDs are generated at runtime, so your output will differ.
+
+## Important safety note
+
+This application is for a student project. It does not implement production banking controls such as multi-user roles, authorization workflows, encrypted database files, backups, audit administration, regulatory checks, or hardened password recovery. Do not enter real customer information or use it to store or transfer real money. Change the demo password before presenting if practical.
+
+For the project explanation, schema details, code walkthrough, objectives, and sample viva questions, see [docs/PROJECT_REPORT.md](docs/PROJECT_REPORT.md).
