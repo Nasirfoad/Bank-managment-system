@@ -3,8 +3,8 @@
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 
-from banking.database import Account, BankDatabase
-from banking.money import format_etb
+from banking.database import Account, BankDatabase, Transaction
+from banking.money import format_etb, to_cents
 
 
 class BankManagementApp:
@@ -121,15 +121,17 @@ class BankManagementApp:
             font=("Segoe UI", 22, "bold"),
         ).pack(pady=(0, 8))
         tk.Label(
-            card, text="Use the account number and temporary password from the bank.",
+            card,
+            text="Enter the account number shown by the administrator and your "
+                 "temporary password.",
             bg=self.WHITE, fg="#61758A", font=("Segoe UI", 10),
             wraplength=330,
         ).pack(pady=(0, 24))
 
-        tk.Label(card, text="Account number", bg=self.WHITE, fg=self.TEXT,
+        tk.Label(card, text="Account number / Customer ID", bg=self.WHITE, fg=self.TEXT,
                  font=("Segoe UI", 10, "bold")).pack(anchor="w")
-        self.customer_account_entry = ttk.Entry(card, width=38)
-        self.customer_account_entry.pack(pady=(5, 15), ipady=5)
+        self.customer_id_entry = ttk.Entry(card, width=38)
+        self.customer_id_entry.pack(pady=(5, 15), ipady=5)
         tk.Label(card, text="Password", bg=self.WHITE, fg=self.TEXT,
                  font=("Segoe UI", 10, "bold")).pack(anchor="w")
         self.customer_password_entry = ttk.Entry(card, width=38, show="*")
@@ -144,16 +146,16 @@ class BankManagementApp:
         ttk.Button(
             card, text="Administrator sign in", command=self._show_login,
         ).pack(fill="x", pady=(12, 0))
-        self.customer_account_entry.focus_set()
+        self.customer_id_entry.focus_set()
 
     def _customer_login(self) -> None:
-        account_number = self.customer_account_entry.get().strip()
+        customer_id = self.customer_id_entry.get().strip()
         password = self.customer_password_entry.get()
-        account = self.database.authenticate_customer(account_number, password)
+        account = self.database.authenticate_customer(customer_id, password)
         if account is None:
             messagebox.showerror(
                 "Sign-in failed",
-                "The account number or password is incorrect, or the account is closed.",
+                "The Customer ID or password is incorrect, or the account is closed.",
                 parent=self.root,
             )
             self.customer_password_entry.delete(0, "end")
@@ -199,7 +201,8 @@ class BankManagementApp:
             fg=self.DARK_BLUE, font=("Segoe UI", 17, "bold"),
         ).pack(anchor="w", pady=(0, 4))
         tk.Label(
-            body, text=f"Your account number: {account.account_number}",
+            body,
+            text=f"Account number / Customer ID: {account.account_number}",
             bg=self.LIGHT_BLUE, fg="#61758A", font=("Segoe UI", 10),
         ).pack(anchor="w", pady=(0, 14))
 
@@ -227,6 +230,10 @@ class BankManagementApp:
             actions, text="Change password",
             command=lambda: self._change_customer_password(account.account_number),
         ).pack(side="left", padx=(8, 0))
+        ttk.Button(
+            actions, text="Transfer money", style="Primary.TButton",
+            command=self._transfer_money,
+        ).pack(side="left", padx=(8, 0))
         tk.Label(
             actions, text="For cash deposits or withdrawals, contact the bank administrator.",
             bg=self.LIGHT_BLUE, fg="#61758A", font=("Segoe UI", 9),
@@ -242,7 +249,7 @@ class BankManagementApp:
         )
         headings = {
             "id": ("ID", 70),
-            "type": ("Type", 140),
+            "type": ("Type", 260),
             "amount": ("Amount (ETB)", 170),
             "balance": ("Balance after (ETB)", 200),
             "date": ("Date and time", 230),
@@ -272,12 +279,93 @@ class BankManagementApp:
             self.customer_transactions_tree.insert(
                 "", "end", values=(
                     transaction.transaction_id,
-                    transaction.transaction_type.title(),
+                    self._transaction_type_label(transaction),
                     format_etb(transaction.amount_cents),
                     format_etb(transaction.balance_after_cents),
                     transaction.created_at.replace("T", " "),
                 )
             )
+
+    @staticmethod
+    def _transaction_type_label(transaction: Transaction) -> str:
+        if transaction.related_account_number:
+            if transaction.transaction_type == "withdrawal":
+                return f"Transfer sent to {transaction.related_account_number}"
+            if transaction.transaction_type == "deposit":
+                return f"Transfer received from {transaction.related_account_number}"
+        return transaction.transaction_type.title()
+
+    def _transfer_money(self) -> None:
+        sender = self.database.get_account(self.customer_account.account_number)
+        if sender is None:
+            messagebox.showerror(
+                "Account unavailable", "Your account is no longer active.",
+                parent=self.root,
+            )
+            self._show_customer_login()
+            return
+
+        recipient_id = simpledialog.askstring(
+            "Transfer money",
+            "Enter the recipient's Customer ID:",
+            parent=self.root,
+        )
+        if recipient_id is None:
+            return
+        recipient = self.database.get_account_by_customer_id(recipient_id)
+        if recipient is None:
+            messagebox.showerror(
+                "Recipient not found",
+                "No active account was found for that Customer ID.",
+                parent=self.root,
+            )
+            return
+        if recipient.account_number == sender.account_number:
+            messagebox.showerror(
+                "Invalid recipient", "You cannot transfer money to yourself.",
+                parent=self.root,
+            )
+            return
+
+        amount = simpledialog.askstring(
+            "Transfer money",
+            f"Recipient: {recipient.full_name} ({recipient.customer_id})\n"
+            "Enter the amount in Ethiopian Birr:",
+            parent=self.root,
+        )
+        if amount is None:
+            return
+        try:
+            amount_cents = to_cents(amount)
+        except ValueError as error:
+            messagebox.showerror("Invalid transfer amount", str(error), parent=self.root)
+            return
+        if not messagebox.askyesno(
+            "Confirm transfer",
+            f"Send {format_etb(amount_cents)} to {recipient.full_name} "
+            f"({recipient.customer_id})?",
+            parent=self.root,
+        ):
+            return
+
+        try:
+            updated_sender, updated_recipient = self.database.transfer(
+                sender.account_number, recipient.customer_id, amount
+            )
+        except ValueError as error:
+            messagebox.showerror("Transfer failed", str(error), parent=self.root)
+            self._refresh_customer_dashboard()
+            return
+
+        self.customer_account = updated_sender
+        self._refresh_customer_dashboard()
+        messagebox.showinfo(
+            "Transfer complete",
+            f"Sent: {format_etb(amount_cents)}\n"
+            f"To: {updated_recipient.full_name} ({updated_recipient.customer_id})\n"
+            f"Your new balance: {format_etb(updated_sender.balance_cents)}",
+            parent=self.root,
+        )
 
     def _change_customer_password(self, account_number: str) -> bool:
         dialog = tk.Toplevel(self.root)
@@ -410,7 +498,7 @@ class BankManagementApp:
 
         search_row = tk.Frame(self.accounts_tab, bg=self.WHITE)
         search_row.pack(fill="x", pady=(0, 9))
-        tk.Label(search_row, text="Search by name, phone, or account number:",
+        tk.Label(search_row, text="Search by name, phone, account number, or Customer ID:",
                  bg=self.WHITE, fg=self.TEXT).pack(side="left", padx=(0, 8))
         self.search_entry = ttk.Entry(search_row)
         self.search_entry.pack(side="left", fill="x", expand=True)
@@ -418,12 +506,14 @@ class BankManagementApp:
         ttk.Button(search_row, text="Clear",
                    command=self._clear_search).pack(side="left", padx=(8, 0))
 
-        columns = ("account", "name", "phone", "address", "balance", "created")
+        columns = (
+            "account", "name", "phone", "address", "balance", "created"
+        )
         self.accounts_tree = ttk.Treeview(
             self.accounts_tab, columns=columns, show="headings", selectmode="browse"
         )
         headings = {
-            "account": ("Account number", 150),
+            "account": ("Account number / Customer ID", 210),
             "name": ("Customer name", 180),
             "phone": ("Phone", 125),
             "address": ("Address", 170),
@@ -452,7 +542,7 @@ class BankManagementApp:
             "id": ("ID", 60),
             "account": ("Account number", 145),
             "customer": ("Customer", 175),
-            "type": ("Type", 105),
+            "type": ("Type", 260),
             "amount": ("Amount (ETB)", 130),
             "balance": ("Balance after (ETB)", 150),
             "date": ("Date and time", 175),
@@ -478,8 +568,9 @@ class BankManagementApp:
         for account in self.database.list_accounts(search):
             self.accounts_tree.insert(
                 "", "end", values=(
-                    account.account_number, account.full_name, account.phone,
-                    account.address, format_etb(account.balance_cents),
+                    account.account_number,
+                    account.full_name, account.phone, account.address,
+                    format_etb(account.balance_cents),
                     account.created_at.replace("T", " "),
                 )
             )
@@ -493,7 +584,8 @@ class BankManagementApp:
             self.transactions_tree.insert(
                 "", "end", values=(
                     transaction.transaction_id, transaction.account_number,
-                    transaction.customer_name, transaction.transaction_type.title(),
+                    transaction.customer_name,
+                    self._transaction_type_label(transaction),
                     format_etb(transaction.amount_cents),
                     format_etb(transaction.balance_after_cents),
                     transaction.created_at.replace("T", " "),
@@ -611,7 +703,7 @@ class BankManagementApp:
         account = setup.account
         messagebox.showinfo(
             "Account created",
-            f"Account number: {account.account_number}\n"
+            f"Account number / Customer ID: {account.account_number}\n"
             f"Customer: {account.full_name}\n"
             f"Balance: {format_etb(account.balance_cents)}\n\n"
             f"Temporary customer password: {setup.temporary_password}\n\n"
@@ -683,7 +775,7 @@ class BankManagementApp:
             return
         messagebox.showinfo(
             "One-time password",
-            f"Account number: {account.account_number}\n"
+            f"Account number / Customer ID: {account.account_number}\n"
             f"Temporary password: {temporary_password}\n\n"
             "Give this password to the customer privately outside the app. "
             "They must change it at their next sign-in.",

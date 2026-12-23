@@ -8,7 +8,7 @@
 
 ## 1. Abstract
 
-The Bank Management System is a desktop application that demonstrates how a small banking workflow can be organized using Python, object-oriented programming, Tkinter, and SQLite. An administrator can create customer accounts, search and update customer details, deposit or withdraw funds, check balances, and review transaction history. Customers can sign in with their account number and a one-time password, change that password, and view their own balance and transaction history. The application stores money as integer cents to avoid common floating-point rounding errors. SQLite transactions keep each balance change and its history record together. This software is for educational use and is not a real banking system.
+The Bank Management System is a desktop application that demonstrates how a small banking workflow can be organized using Python, object-oriented programming, Tkinter, and SQLite. An administrator can create customer accounts, search and update customer details, deposit or withdraw funds, check balances, and review transaction history. A customer's account number also serves as their Customer ID. Customers sign in with that number and a one-time password, change that password, view their own balance and transaction history, and transfer money to another active customer using the recipient's account number. The application stores money as integer cents to avoid common floating-point rounding errors. SQLite transactions keep each balance change and its history record together. This software is for educational use and is not a real banking system.
 
 ## 2. Problem statement
 
@@ -27,7 +27,9 @@ To design and implement a beginner-friendly desktop bank-management demonstratio
 - Let customers change their one-time password and view their own account information.
 - Store customer accounts and transactions persistently in SQLite.
 - Generate a unique account number when a customer account is created.
+- Use the generated account number as the single Customer ID for sign-in and transfers.
 - Support deposits, withdrawals, balance checks, and transaction history.
+- Allow customers to transfer money to another active account and record both sides.
 - Search, update, list, and close customer accounts.
 - Validate user input and prevent negative, zero, or unaffordable transactions.
 - Practice classes, functions, conditional statements, exception handling, and database operations.
@@ -92,6 +94,7 @@ data/                       # Created when the program first runs
 | Column | Type | Purpose |
 |---|---|---|
 | `account_number` | TEXT, primary key | Unique ten-digit account number |
+| `customer_id` | TEXT, unique | Same value as the ten-digit account number |
 | `full_name` | TEXT | Customer name |
 | `phone` | TEXT | Customer phone number |
 | `address` | TEXT | Customer address |
@@ -112,6 +115,7 @@ data/                       # Created when the program first runs
 | `amount_cents` | INTEGER | Transaction amount in cents; must be positive |
 | `balance_after_cents` | INTEGER | Balance immediately after the transaction |
 | `created_at` | TEXT | Transaction date and time |
+| `related_account_number` | TEXT, optional | Other account involved in a transfer |
 
 Amounts are stored as whole cents, not binary floating-point numbers. For example, ETB 250.75 is stored as `25075`. The foreign key links each transaction to its account. Closing an account changes its active status rather than deleting it, so its transaction history stays available.
 
@@ -120,12 +124,14 @@ Amounts are stored as whole cents, not binary floating-point numbers. For exampl
 1. `bank_app.py` creates the database object and calls `initialize()`.
 2. Initialization creates the tables, adds customer-login columns to older databases if needed, and creates the first administrator if no admin exists.
 3. The sign-in screen lets the user choose administrator or customer login.
-4. When the administrator creates an account, they choose and confirm a temporary password. The database saves only its salted hash and returns the password so the administrator can share it privately outside the app.
-5. A customer's account number and password are checked against active account records. The customer must change a one-time password before opening the dashboard.
-6. The customer dashboard loads that customer's balance and transactions using the signed-in account number; it does not show the administrator's all-account view.
-7. An administrator account action calls a `BankDatabase` method; it does not edit the displayed balance directly.
-8. Deposits and withdrawals validate the amount and use one SQLite transaction to update the balance and insert its history record together.
-9. The GUI refreshes its tables from the database, so displayed data reflects what was saved.
+4. When the administrator creates an account, its unique account number is also stored as the Customer ID. The administrator chooses and confirms a temporary password; the database saves only its salted hash.
+5. A customer's account number/Customer ID and password are checked against active account records. The customer must change a one-time password before opening the dashboard.
+6. The customer dashboard loads the balance and transactions for the account matching the signed-in Customer ID; it does not show the administrator's all-account view.
+7. For a transfer, the customer enters the recipient's account number, checks the recipient's name, enters an amount, and confirms.
+8. The database validates both active accounts, available balance, and recipient balance limit. One SQLite transaction updates both balances and inserts both matching history records.
+9. Administrator account actions call a `BankDatabase` method; they do not edit the displayed balance directly.
+10. Deposits and withdrawals validate the amount and use one SQLite transaction to update the balance and insert its history record together.
+11. The GUI refreshes its tables from the database, so displayed data reflects what was saved.
 
 ## 9. Simple algorithms
 
@@ -138,7 +144,7 @@ Repeat up to ten times:
     Attempt to insert it (the primary key prevents duplicates).
     If the number is already taken, try another.
 If the opening balance is positive, write an opening transaction.
-Return the saved account.
+Use the generated account number as the Customer ID and return the saved account.
 ```
 
 ### Deposit
@@ -198,7 +204,8 @@ The notes below explain the important statements and why they are used. Open the
 - SQL `CREATE TABLE IF NOT EXISTS` statements create each table once and add database-level checks such as a nonnegative account balance.
 - SQL `?` placeholders bind user values as data. They should be used instead of building SQL by joining user-entered strings into a query.
 - `authenticate()` selects the stored salt and password hash for the supplied username, then verifies the entered password.
-- `authenticate_customer()` checks the account number, password hash, and active status, then returns that account's information.
+- `authenticate_customer()` checks the Customer ID, password hash, and active status, then returns that account's information.
+- `transfer()` validates the sender, recipient Customer ID, and amount, then updates both balances and writes both transaction records atomically.
 - `create_account()` accepts an administrator-chosen temporary password, saves only its salted hash, and returns it for the administrator to share privately.
 - `change_customer_password()` verifies the current password and saves a new salted hash.
 - `reset_customer_password()` lets the administrator invalidate a forgotten password and set a new temporary password.
@@ -218,8 +225,9 @@ The notes below explain the important statements and why they are used. Open the
 - `BankManagementApp.__init__()` keeps references to the root window and database, configures the theme, and displays the login form.
 - `_show_login()` builds labeled username and password fields. The password entry uses `show="*"` to mask typed characters.
 - `_login()` calls the database authentication method. A failed login shows a message and clears the password; a successful login builds the dashboard.
-- `_show_customer_login()` and `_customer_login()` provide separate customer sign-in using an account number. A first-time customer must complete the password-change dialog before continuing.
-- `_show_customer_dashboard()` displays the signed-in customer's balance and transaction history, with refresh and password-change controls.
+- `_show_customer_login()` and `_customer_login()` provide separate customer sign-in using a Customer ID. A first-time customer must complete the password-change dialog before continuing.
+- `_show_customer_dashboard()` displays the signed-in customer's balance and transaction history, with refresh, transfer, and password-change controls.
+- `_transfer_money()` looks up the recipient by Customer ID, displays their name for confirmation, and asks the database to perform the transfer.
 - `_reset_customer_password()` lets the administrator set a new temporary password when a customer cannot sign in.
 - `_show_dashboard()` creates the blue header, account summary cards, customer tab, and transaction tab.
 - `ttk.Treeview` displays rows of customer and transaction data in a table.
@@ -267,7 +275,7 @@ The suite uses temporary database files and checks expected outcomes and rejecte
 
 ```text
 Account created
-Account number: 4839201746
+Account number / Customer ID: 4839201746
 Customer: Abebe Kebede
 Balance: ETB 250.00
 Temporary customer password: (chosen by the administrator)
@@ -276,7 +284,13 @@ Transaction history
 Opening | ETB 250.00 | Balance after ETB 250.00
 
 Customer dashboard
+Account number / Customer ID: 4839201746
 Available balance: ETB 250.00
+
+Transfer complete
+Sent: ETB 25.00
+To: Almaz Bekele (4839201747)
+Your new balance: ETB 225.00
 ```
 
 The account number above is an illustration; each account gets a randomly generated number.
@@ -307,22 +321,28 @@ It ensures that updating the account balance and inserting the corresponding his
 **8. How is a password stored?**  
 The program stores a salted PBKDF2-HMAC-SHA256 hash rather than plain-text password characters.
 
-**9. How does a customer sign in?**
-The administrator chooses a temporary password when creating the account, then gives the account number and password to the customer privately outside the app. The customer signs in and changes that password before using their dashboard.
+**9. What is the Customer ID?**
+The Customer ID is the same ten-digit number as the account number. Customers use this one number to sign in and to receive transfers.
 
-**10. What can a customer see and do?**
-The customer dashboard shows that customer's balance and transaction history and allows them to change their password. Cash deposits and withdrawals are performed by the administrator in this project.
+**10. How does one customer transfer money to another?**
+The sender enters the recipient's Customer ID, checks the recipient's name, enters an amount, and confirms. The program checks the balance and updates both accounts and both histories in one database transaction.
 
-**11. What happens when an account is closed?**
-It becomes inactive and disappears from the active account list, while the database retains the account and transaction records. The customer can no longer sign in.
+**11. How does a customer sign in?**
+The administrator chooses a temporary password when creating the account, then gives the Customer ID and password to the customer privately outside the app. The customer signs in and changes that password before using their dashboard.
 
-**12. What is encapsulation in your project?**
+**12. What can a customer see and do?**
+The customer dashboard shows that customer's balance and transaction history, allows password changes, and supports transfers to another active account. Cash deposits and withdrawals remain administrator-managed.
+
+**13. What happens when an account is closed?**
+It becomes inactive and disappears from the active account list, while the database retains the account and transaction records. The customer can no longer sign in or receive transfers.
+
+**14. What is encapsulation in your project?**
 Banking and SQL operations are grouped behind methods on `BankDatabase`, while `BankManagementApp` handles the interface and calls those methods.
 
-**13. Why did you use `try` and `except`?**
+**15. Why did you use `try` and `except`?**
 They let the program show understandable validation errors, for example when an amount is invalid or a withdrawal exceeds the balance.
 
-**14. How would you improve this project for real-world use?**
+**16. How would you improve this project for real-world use?**
 It would need a security review, authorization and roles, encrypted storage and transport, backups, audit controls, monitoring, recovery procedures, and professional compliance review. The current program is a classroom demonstration only.
 
 ## 16. Conclusion

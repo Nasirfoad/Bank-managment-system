@@ -5,8 +5,9 @@ A beginner-friendly desktop banking project built with Python, Tkinter, SQLite, 
 ## Features
 
 - Administrator sign-in with a salted PBKDF2 password hash.
-- Create customer accounts with unique ten-digit account numbers and one-time passwords.
-- Customer sign-in to view an account's own balance and transaction history.
+- Create customer accounts with a unique ten-digit account number that also serves as the Customer ID.
+- Customer sign-in using the account number and temporary password.
+- Transfer funds to another active account using the recipient's account number.
 - Customer password change at first sign-in and password reset by the administrator.
 - Deposit and withdraw Ethiopian Birr (ETB), with validation and balance checks.
 - View account balances and search active accounts by name, phone, or account number.
@@ -72,13 +73,14 @@ The database is created automatically at `data/bank.db` the first time the progr
 ## Customer sign-in
 
 1. Sign in as administrator and choose **New account**.
-2. Enter a temporary customer password (at least eight characters) and confirm it. The account-created message shows the account number and password you chose. Give both to the customer privately outside the app.
+2. Enter a temporary customer password (at least eight characters) and confirm it. The account-created message shows the account number/Customer ID and password you chose. Give both to the customer privately outside the app.
 3. Log out and choose **Customer sign in**.
-4. The customer enters their account number and temporary password. They must choose a new password of at least eight characters before opening the dashboard.
-5. The customer dashboard displays only that customer's balance and transaction history. Customers can change their password and refresh their account details. Cash deposits and withdrawals are handled by the administrator.
-6. If a customer forgets their password, the administrator selects their account, chooses **Reset customer password**, and enters and confirms a new temporary password. Share it privately outside the app; the customer must change it at the next sign-in.
+4. The customer enters their account number (the same number as their Customer ID) and temporary password. They must choose a new password of at least eight characters before opening the dashboard.
+5. The customer dashboard displays only that customer's balance and transaction history. Customers can change their password, refresh their account details, and transfer money to another active account using its account number. Before confirming, check that the displayed recipient name and number are correct.
+6. Cash deposits and withdrawals are handled by the administrator.
+7. If a customer forgets their password, the administrator selects their account, chooses **Reset customer password**, and enters and confirms a new temporary password. Share it privately outside the app; the customer must change it at the next sign-in.
 
-Existing accounts from an older version of the project are kept when the application starts. To enable customer sign-in for one of those accounts, the administrator selects it and uses **Reset customer password** to issue its first login password.
+The account number and Customer ID are the same number, so customers only need to remember one ID. Existing accounts are kept when the application starts; older `CUS...` IDs are automatically changed to match their account number. To enable customer sign-in for an existing account, the administrator selects it and uses **Reset customer password** to set its first login password.
 
 ### Set a different first-run administrator password
 
@@ -114,9 +116,11 @@ Tests create temporary databases and do not change the app's `data/bank.db`.
 8. Select the account and update its contact details. Check the transaction tab for the opening, deposit, and withdrawal records.
 9. Close the account and confirm that it disappears from the active customers list but remains in transaction history.
 10. Log out and sign in again. Account data should still be there because it is stored in SQLite.
-11. As administrator, create an account, choose and confirm a temporary password, then give the account number and password to the customer privately. Log out, choose **Customer sign in**, and enter the account number and password.
+11. As administrator, create two accounts, choose and confirm temporary passwords, then give each customer their account number and password privately. Log out, choose **Customer sign in**, and enter one customer's account number and password.
 12. Choose a new password when prompted. Confirm that the customer dashboard shows only that account's balance and transaction history.
-13. Log out and repeat customer sign-in with the new password. As administrator, use **Reset customer password** to set a different temporary password. Confirm the old customer password no longer works and the new temporary one requires a password change.
+13. Use **Transfer money**, enter the other customer's account number, check the recipient name and number, enter an amount within the balance, and confirm. Check that the sender's balance decreases and recipient's balance increases, and that both customers' transaction histories show the transfer.
+14. Try an invalid recipient number, your own account number, an invalid amount, and an amount larger than your balance. Confirm each transfer is rejected without changing either balance.
+15. Log out and repeat customer sign-in with the new password. As administrator, use **Reset customer password** to set a different temporary password. Confirm the old customer password no longer works and the new temporary one requires a password change.
 
 The app does not send SMS or email. The administrator must share the temporary password with the customer outside the application (for example, in person or through a private channel they already use). The database stores only a password hash, so lost passwords must be reset rather than recovered.
 
@@ -126,15 +130,20 @@ The desktop application opens with an administrator sign-in screen and a **Custo
 
 ```text
 Account created
-Account number: 4839201746
+Account number / Customer ID: 4839201746
 Customer: Abebe Kebede
 Balance: ETB 250.00
 Temporary customer password: (the password chosen by the administrator)
 
 Customer dashboard
-Account: 4839201746
+Account number / Customer ID: 4839201746
 Available balance: ETB 250.00
 Transaction history: Opening | ETB 250.00 | ETB 250.00
+
+Transfer complete
+Sent: ETB 25.00
+To: Almaz Bekele (4839201747)
+Your new balance: ETB 225.00
 ```
 
 Account numbers and transaction IDs are generated at runtime, and passwords are chosen by the administrator, so your output will differ.

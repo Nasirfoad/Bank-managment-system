@@ -16,6 +16,7 @@ from banking.security import hash_password, verify_password
 @dataclass(frozen=True)
 class Account:
     account_number: str
+    customer_id: str
     full_name: str
     phone: str
     address: str
@@ -40,6 +41,7 @@ class Transaction:
     amount_cents: int
     balance_after_cents: int
     created_at: str
+    related_account_number: str | None = None
 
 
 class BankDatabase:
@@ -84,6 +86,7 @@ class BankDatabase:
 
                 CREATE TABLE IF NOT EXISTS accounts (
                     account_number TEXT PRIMARY KEY,
+                    customer_id TEXT UNIQUE,
                     full_name TEXT NOT NULL,
                     phone TEXT NOT NULL,
                     address TEXT NOT NULL,
@@ -108,7 +111,8 @@ class BankDatabase:
                     amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
                     balance_after_cents INTEGER NOT NULL
                         CHECK (balance_after_cents >= 0),
-                    created_at TEXT NOT NULL
+                    created_at TEXT NOT NULL,
+                    related_account_number TEXT
                 );
                 """
             )
@@ -126,6 +130,29 @@ class BankDatabase:
                 connection.execute(
                     "ALTER TABLE accounts ADD COLUMN must_change_password "
                     "INTEGER NOT NULL DEFAULT 1"
+                )
+            if "customer_id" not in account_columns:
+                connection.execute(
+                    "ALTER TABLE accounts ADD COLUMN customer_id TEXT"
+                )
+            connection.execute(
+                """
+                UPDATE accounts
+                SET customer_id = account_number
+                WHERE customer_id IS NULL OR customer_id != account_number
+                """
+            )
+            connection.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS "
+                "idx_accounts_customer_id ON accounts(customer_id)"
+            )
+            transaction_columns = {
+                row["name"]
+                for row in connection.execute("PRAGMA table_info(transactions)")
+            }
+            if "related_account_number" not in transaction_columns:
+                connection.execute(
+                    "ALTER TABLE transactions ADD COLUMN related_account_number TEXT"
                 )
             admin_count = connection.execute(
                 "SELECT COUNT(*) FROM admins"
@@ -176,6 +203,7 @@ class BankDatabase:
     def _account_from_row(row: sqlite3.Row) -> Account:
         return Account(
             account_number=row["account_number"],
+            customer_id=row["customer_id"],
             full_name=row["full_name"],
             phone=row["phone"],
             address=row["address"],
@@ -215,17 +243,19 @@ class BankDatabase:
         with self._connection() as connection:
             for _ in range(10):
                 account_number = str(secrets.randbelow(9_000_000_000) + 1_000_000_000)
+                customer_id = account_number
                 cursor = connection.execute(
                     """
                     INSERT INTO accounts (
-                        account_number, full_name, phone, address,
+                        account_number, customer_id, full_name, phone, address,
                         balance_cents, created_at, login_salt,
                         login_password_hash, must_change_password
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
-                    ON CONFLICT(account_number) DO NOTHING
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+                    ON CONFLICT DO NOTHING
                     """,
                     (
                         account_number,
+                        customer_id,
                         full_name,
                         phone,
                         address,
@@ -258,17 +288,17 @@ class BankDatabase:
         return AccountSetup(self._account_from_row(row), temporary_password)
 
     def authenticate_customer(
-        self, account_number: str, password: str
+        self, customer_id: str, password: str
     ) -> Account | None:
-        """Authenticate an active customer and return only their account."""
+        """Authenticate an active customer ID and return only their account."""
         with self._connection() as connection:
             row = connection.execute(
                 """
                 SELECT * FROM accounts
-                WHERE account_number = ? AND is_active = 1
+                WHERE customer_id = ? AND is_active = 1
                   AND login_salt IS NOT NULL AND login_password_hash IS NOT NULL
                 """,
-                (account_number.strip(),),
+                (customer_id.strip().upper(),),
             ).fetchone()
         if row is None or not verify_password(
             password, row["login_salt"], row["login_password_hash"]
@@ -282,12 +312,24 @@ class BankDatabase:
         """Change a customer's password after verifying their current password."""
         account_number = account_number.strip()
         new_password = self._validate_customer_password(new_password)
-        account = self.authenticate_customer(account_number, current_password)
-        if account is None:
-            raise ValueError("The current password is incorrect.")
-
-        salt, password_hash = hash_password(new_password)
         with self._connection() as connection:
+            row = connection.execute(
+                """
+                SELECT login_salt, login_password_hash FROM accounts
+                WHERE account_number = ? AND is_active = 1
+                """,
+                (account_number,),
+            ).fetchone()
+            if (
+                row is None
+                or row["login_salt"] is None
+                or row["login_password_hash"] is None
+                or not verify_password(
+                    current_password, row["login_salt"], row["login_password_hash"]
+                )
+            ):
+                raise ValueError("The current password is incorrect.")
+            salt, password_hash = hash_password(new_password)
             cursor = connection.execute(
                 """
                 UPDATE accounts
@@ -332,8 +374,19 @@ class BankDatabase:
             ).fetchone()
         return self._account_from_row(row) if row else None
 
+    def get_account_by_customer_id(self, customer_id: str) -> Account | None:
+        with self._connection() as connection:
+            row = connection.execute(
+                """
+                SELECT * FROM accounts
+                WHERE customer_id = ? AND is_active = 1
+                """,
+                (customer_id.strip().upper(),),
+            ).fetchone()
+        return self._account_from_row(row) if row else None
+
     def list_accounts(self, search: str = "") -> list[Account]:
-        """List active accounts, optionally matching name, phone, or number."""
+        """List active accounts, optionally matching customer/account ID or name."""
         with self._connection() as connection:
             if search.strip():
                 term = f"%{search.strip()}%"
@@ -341,10 +394,11 @@ class BankDatabase:
                     """
                     SELECT * FROM accounts
                     WHERE is_active = 1
-                      AND (account_number LIKE ? OR full_name LIKE ? OR phone LIKE ?)
+                      AND (account_number LIKE ? OR customer_id LIKE ?
+                           OR full_name LIKE ? OR phone LIKE ?)
                     ORDER BY full_name COLLATE NOCASE
                     """,
-                    (term, term, term),
+                    (term, term, term, term),
                 ).fetchall()
             else:
                 rows = connection.execute(
@@ -445,6 +499,85 @@ class BankDatabase:
     def withdraw(self, account_number: str, amount: str | int) -> Account:
         return self._post_transaction(account_number, amount, "withdrawal")
 
+    def transfer(
+        self,
+        sender_account_number: str,
+        recipient_customer_id: str,
+        amount: str | int,
+    ) -> tuple[Account, Account]:
+        """Transfer funds atomically between two active customer accounts."""
+        amount_cents = to_cents(amount)
+        sender_account_number = sender_account_number.strip()
+        recipient_customer_id = recipient_customer_id.strip().upper()
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            sender = connection.execute(
+                """
+                SELECT * FROM accounts
+                WHERE account_number = ? AND is_active = 1
+                """,
+                (sender_account_number,),
+            ).fetchone()
+            recipient = connection.execute(
+                """
+                SELECT * FROM accounts
+                WHERE customer_id = ? AND is_active = 1
+                """,
+                (recipient_customer_id,),
+            ).fetchone()
+            if sender is None:
+                raise ValueError("Your account was not found or is already closed.")
+            if recipient is None:
+                raise ValueError("The recipient Customer ID was not found or is inactive.")
+            if sender["account_number"] == recipient["account_number"]:
+                raise ValueError("You cannot transfer money to your own account.")
+            if amount_cents > sender["balance_cents"]:
+                raise ValueError("The transfer exceeds your available balance.")
+            if amount_cents > MAX_CENTS - recipient["balance_cents"]:
+                raise ValueError("The recipient balance would exceed SQLite's limit.")
+
+            sender_balance = sender["balance_cents"] - amount_cents
+            recipient_balance = recipient["balance_cents"] + amount_cents
+            created_at = datetime.now().astimezone().isoformat(timespec="seconds")
+            connection.execute(
+                "UPDATE accounts SET balance_cents = ? WHERE account_number = ?",
+                (sender_balance, sender["account_number"]),
+            )
+            connection.execute(
+                "UPDATE accounts SET balance_cents = ? WHERE account_number = ?",
+                (recipient_balance, recipient["account_number"]),
+            )
+            connection.executemany(
+                """
+                INSERT INTO transactions (
+                    account_number, transaction_type, amount_cents,
+                    balance_after_cents, created_at, related_account_number
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    (
+                        sender["account_number"], "withdrawal", amount_cents,
+                        sender_balance, created_at, recipient["account_number"],
+                    ),
+                    (
+                        recipient["account_number"], "deposit", amount_cents,
+                        recipient_balance, created_at, sender["account_number"],
+                    ),
+                ),
+            )
+            updated_sender = connection.execute(
+                "SELECT * FROM accounts WHERE account_number = ?",
+                (sender["account_number"],),
+            ).fetchone()
+            updated_recipient = connection.execute(
+                "SELECT * FROM accounts WHERE account_number = ?",
+                (recipient["account_number"],),
+            ).fetchone()
+        return (
+            self._account_from_row(updated_sender),
+            self._account_from_row(updated_recipient),
+        )
+
     def list_transactions(
         self, account_number: str = "", limit: int = 500
     ) -> list[Transaction]:
@@ -481,6 +614,7 @@ class BankDatabase:
                 amount_cents=row["amount_cents"],
                 balance_after_cents=row["balance_after_cents"],
                 created_at=row["created_at"],
+                related_account_number=row["related_account_number"],
             )
             for row in rows
         ]
