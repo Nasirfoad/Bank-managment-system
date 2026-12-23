@@ -84,6 +84,10 @@ class BankManagementApp:
             card, text="For the first run, see README.md for demo credentials.",
             bg=self.WHITE, fg="#718096", font=("Segoe UI", 9),
         ).pack(pady=(18, 0))
+        ttk.Button(
+            card, text="Customer sign in",
+            command=self._show_customer_login,
+        ).pack(fill="x", pady=(14, 0))
         self.username_entry.focus_set()
 
     def _login(self) -> None:
@@ -98,6 +102,244 @@ class BankManagementApp:
             )
             self.password_entry.delete(0, "end")
             self.password_entry.focus_set()
+
+    def _show_customer_login(self) -> None:
+        self._clear_window()
+        page = tk.Frame(self.root, bg=self.LIGHT_BLUE)
+        page.pack(fill="both", expand=True)
+        card = tk.Frame(
+            page, bg=self.WHITE, padx=44, pady=38, highlightthickness=1,
+            highlightbackground="#D5E3F0",
+        )
+        card.place(relx=0.5, rely=0.48, anchor="center")
+        tk.Label(
+            card, text="HARAMAYA COMMUNITY BANK", bg=self.WHITE, fg=self.BLUE,
+            font=("Segoe UI", 11, "bold"),
+        ).pack(pady=(0, 8))
+        tk.Label(
+            card, text="Customer sign in", bg=self.WHITE, fg=self.DARK_BLUE,
+            font=("Segoe UI", 22, "bold"),
+        ).pack(pady=(0, 8))
+        tk.Label(
+            card, text="Use the account number and temporary password from the bank.",
+            bg=self.WHITE, fg="#61758A", font=("Segoe UI", 10),
+            wraplength=330,
+        ).pack(pady=(0, 24))
+
+        tk.Label(card, text="Account number", bg=self.WHITE, fg=self.TEXT,
+                 font=("Segoe UI", 10, "bold")).pack(anchor="w")
+        self.customer_account_entry = ttk.Entry(card, width=38)
+        self.customer_account_entry.pack(pady=(5, 15), ipady=5)
+        tk.Label(card, text="Password", bg=self.WHITE, fg=self.TEXT,
+                 font=("Segoe UI", 10, "bold")).pack(anchor="w")
+        self.customer_password_entry = ttk.Entry(card, width=38, show="*")
+        self.customer_password_entry.pack(pady=(5, 20), ipady=5)
+        self.customer_password_entry.bind(
+            "<Return>", lambda _event: self._customer_login()
+        )
+        ttk.Button(
+            card, text="Sign in", style="Primary.TButton",
+            command=self._customer_login,
+        ).pack(fill="x")
+        ttk.Button(
+            card, text="Administrator sign in", command=self._show_login,
+        ).pack(fill="x", pady=(12, 0))
+        self.customer_account_entry.focus_set()
+
+    def _customer_login(self) -> None:
+        account_number = self.customer_account_entry.get().strip()
+        password = self.customer_password_entry.get()
+        account = self.database.authenticate_customer(account_number, password)
+        if account is None:
+            messagebox.showerror(
+                "Sign-in failed",
+                "The account number or password is incorrect, or the account is closed.",
+                parent=self.root,
+            )
+            self.customer_password_entry.delete(0, "end")
+            self.customer_password_entry.focus_set()
+            return
+
+        if account.must_change_password:
+            if not self._change_customer_password(account.account_number):
+                return
+            account = self.database.get_account(account.account_number)
+            if account is None:
+                messagebox.showerror(
+                    "Account unavailable", "This account is no longer active.",
+                    parent=self.root,
+                )
+                self._show_customer_login()
+                return
+        self._show_customer_dashboard(account)
+
+    def _show_customer_dashboard(self, account: Account) -> None:
+        self._clear_window()
+        self.customer_account = account
+        header = tk.Frame(self.root, bg=self.DARK_BLUE, padx=24, pady=16)
+        header.pack(fill="x")
+        title_block = tk.Frame(header, bg=self.DARK_BLUE)
+        title_block.pack(side="left")
+        tk.Label(
+            title_block, text="HARAMAYA COMMUNITY BANK", bg=self.DARK_BLUE,
+            fg="#B8D8F4", font=("Segoe UI", 9, "bold"),
+        ).pack(anchor="w")
+        tk.Label(
+            title_block, text="Customer dashboard", bg=self.DARK_BLUE,
+            fg=self.WHITE, font=("Segoe UI", 20, "bold"),
+        ).pack(anchor="w")
+        ttk.Button(
+            header, text="Log out", command=self._show_customer_login,
+        ).pack(side="right", pady=6)
+
+        body = tk.Frame(self.root, bg=self.LIGHT_BLUE, padx=22, pady=18)
+        body.pack(fill="both", expand=True)
+        tk.Label(
+            body, text=f"Welcome, {account.full_name}", bg=self.LIGHT_BLUE,
+            fg=self.DARK_BLUE, font=("Segoe UI", 17, "bold"),
+        ).pack(anchor="w", pady=(0, 4))
+        tk.Label(
+            body, text=f"Your account number: {account.account_number}",
+            bg=self.LIGHT_BLUE, fg="#61758A", font=("Segoe UI", 10),
+        ).pack(anchor="w", pady=(0, 14))
+
+        card = tk.Frame(
+            body, bg=self.WHITE, padx=18, pady=12, highlightthickness=1,
+            highlightbackground="#D5E3F0",
+        )
+        card.pack(fill="x", pady=(0, 14))
+        tk.Label(
+            card, text="AVAILABLE BALANCE", bg=self.WHITE, fg="#64788C",
+            font=("Segoe UI", 9, "bold"),
+        ).pack(anchor="w")
+        self.customer_balance_label = tk.Label(
+            card, text=format_etb(account.balance_cents), bg=self.WHITE,
+            fg=self.DARK_BLUE, font=("Segoe UI", 23, "bold"),
+        )
+        self.customer_balance_label.pack(anchor="w", pady=(4, 0))
+
+        actions = tk.Frame(body, bg=self.LIGHT_BLUE)
+        actions.pack(fill="x", pady=(0, 12))
+        ttk.Button(
+            actions, text="Refresh account", command=self._refresh_customer_dashboard,
+        ).pack(side="left")
+        ttk.Button(
+            actions, text="Change password",
+            command=lambda: self._change_customer_password(account.account_number),
+        ).pack(side="left", padx=(8, 0))
+        tk.Label(
+            actions, text="For cash deposits or withdrawals, contact the bank administrator.",
+            bg=self.LIGHT_BLUE, fg="#61758A", font=("Segoe UI", 9),
+        ).pack(side="right")
+
+        tk.Label(
+            body, text="Your transaction history", bg=self.WHITE, fg=self.DARK_BLUE,
+            font=("Segoe UI", 12, "bold"), padx=12, pady=10,
+        ).pack(fill="x")
+        columns = ("id", "type", "amount", "balance", "date")
+        self.customer_transactions_tree = ttk.Treeview(
+            body, columns=columns, show="headings", selectmode="none",
+        )
+        headings = {
+            "id": ("ID", 70),
+            "type": ("Type", 140),
+            "amount": ("Amount (ETB)", 170),
+            "balance": ("Balance after (ETB)", 200),
+            "date": ("Date and time", 230),
+        }
+        for column, (heading, width) in headings.items():
+            self.customer_transactions_tree.heading(column, text=heading)
+            self.customer_transactions_tree.column(
+                column, width=width, minwidth=65, anchor="w"
+            )
+        self.customer_transactions_tree.pack(fill="both", expand=True)
+        self._refresh_customer_dashboard()
+
+    def _refresh_customer_dashboard(self) -> None:
+        account = self.database.get_account(self.customer_account.account_number)
+        if account is None:
+            messagebox.showerror(
+                "Account unavailable", "This account is no longer active.",
+                parent=self.root,
+            )
+            self._show_customer_login()
+            return
+        self.customer_account = account
+        self.customer_balance_label.config(text=format_etb(account.balance_cents))
+        for item in self.customer_transactions_tree.get_children():
+            self.customer_transactions_tree.delete(item)
+        for transaction in self.database.list_transactions(account.account_number):
+            self.customer_transactions_tree.insert(
+                "", "end", values=(
+                    transaction.transaction_id,
+                    transaction.transaction_type.title(),
+                    format_etb(transaction.amount_cents),
+                    format_etb(transaction.balance_after_cents),
+                    transaction.created_at.replace("T", " "),
+                )
+            )
+
+    def _change_customer_password(self, account_number: str) -> bool:
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Change customer password")
+        dialog.transient(self.root)
+        dialog.grab_set()
+        dialog.resizable(False, False)
+        panel = tk.Frame(dialog, bg=self.WHITE, padx=22, pady=18)
+        panel.pack(fill="both", expand=True)
+
+        entries: dict[str, ttk.Entry] = {}
+        for key, label in (
+            ("current", "Current or temporary password"),
+            ("new", "New password (at least 8 characters)"),
+            ("confirm", "Confirm new password"),
+        ):
+            tk.Label(
+                panel, text=label, bg=self.WHITE, fg=self.TEXT,
+                font=("Segoe UI", 10, "bold"),
+            ).pack(anchor="w", pady=(8, 3))
+            entry = ttk.Entry(panel, width=42, show="*")
+            entry.pack(fill="x", ipady=4)
+            entries[key] = entry
+
+        result = [False]
+
+        def save() -> None:
+            if entries["new"].get() != entries["confirm"].get():
+                messagebox.showerror(
+                    "Passwords do not match",
+                    "Enter the same new password in both fields.",
+                    parent=dialog,
+                )
+                return
+            try:
+                self.database.change_customer_password(
+                    account_number,
+                    entries["current"].get(),
+                    entries["new"].get(),
+                )
+            except ValueError as error:
+                messagebox.showerror(
+                    "Could not change password", str(error), parent=dialog,
+                )
+                return
+            result[0] = True
+            dialog.destroy()
+            messagebox.showinfo(
+                "Password changed", "Your customer password has been updated.",
+                parent=self.root,
+            )
+
+        buttons = tk.Frame(panel, bg=self.WHITE)
+        buttons.pack(fill="x", pady=(18, 0))
+        ttk.Button(buttons, text="Cancel", command=dialog.destroy).pack(side="right")
+        ttk.Button(
+            buttons, text="Save password", style="Primary.TButton", command=save,
+        ).pack(side="right", padx=(0, 8))
+        entries["current"].focus_set()
+        dialog.bind("<Return>", lambda _event: save())
+        self.root.wait_window(dialog)
+        return result[0]
 
     def _show_dashboard(self, username: str) -> None:
         self._clear_window()
@@ -161,6 +403,10 @@ class BankManagementApp:
                    command=self._update_account).pack(side="left", padx=4)
         ttk.Button(toolbar, text="Close account",
                    command=self._close_account).pack(side="left", padx=4)
+        ttk.Button(
+            toolbar, text="Reset customer password",
+            command=self._reset_customer_password,
+        ).pack(side="left", padx=4)
 
         search_row = tk.Frame(self.accounts_tab, bg=self.WHITE)
         search_row.pack(fill="x", pady=(0, 9))
@@ -277,10 +523,10 @@ class BankManagementApp:
     def _account_form(
         self,
         title: str,
-        initial: tuple[str, str, str, str] = ("", "", "", "0"),
+        initial: tuple[str, str, str, str, str] = ("", "", "", "0", ""),
         *,
         include_balance: bool,
-    ) -> tuple[str, str, str, str] | None:
+    ) -> tuple[str, str, str, str, str] | None:
         dialog = tk.Toplevel(self.root)
         dialog.title(title)
         dialog.transient(self.root)
@@ -300,14 +546,45 @@ class BankManagementApp:
             entry.insert(0, value)
             entry.pack(fill="x", ipady=4)
             entries.append(entry)
+        if include_balance:
+            for label, value in (
+                ("Temporary customer password (at least 8 characters)", initial[4]),
+                ("Confirm temporary password", initial[4]),
+            ):
+                tk.Label(
+                    panel, text=label, bg=self.WHITE, fg=self.TEXT,
+                    font=("Segoe UI", 10, "bold"),
+                ).pack(anchor="w", pady=(8, 3))
+                entry = ttk.Entry(panel, width=42, show="*")
+                entry.insert(0, value)
+                entry.pack(fill="x", ipady=4)
+                entries.append(entry)
 
-        result: list[tuple[str, str, str, str] | None] = [None]
+        result: list[tuple[str, str, str, str, str] | None] = [None]
 
         def save() -> None:
-            values = [entry.get().strip() for entry in entries]
+            values = [entry.get() for entry in entries]
+            if include_balance:
+                if values[4] != values[5]:
+                    messagebox.showerror(
+                        "Passwords do not match",
+                        "Enter the same temporary password in both fields.",
+                        parent=dialog,
+                    )
+                    return
+                if not 8 <= len(values[4]) <= 128:
+                    messagebox.showerror(
+                        "Invalid password",
+                        "The temporary password must be 8 to 128 characters.",
+                        parent=dialog,
+                    )
+                    return
             result[0] = (
-                values[0], values[1], values[2],
+                values[0],
+                values[1],
+                values[2],
                 values[3] if include_balance else "0",
+                values[4] if include_balance else "",
             )
             dialog.destroy()
 
@@ -326,16 +603,20 @@ class BankManagementApp:
         if values is None:
             return
         try:
-            account = self.database.create_account(*values)
+            setup = self.database.create_account(*values)
         except (ValueError, RuntimeError) as error:
             messagebox.showerror("Could not create account", str(error), parent=self.root)
             return
         self._refresh_all()
+        account = setup.account
         messagebox.showinfo(
             "Account created",
             f"Account number: {account.account_number}\n"
             f"Customer: {account.full_name}\n"
-            f"Balance: {format_etb(account.balance_cents)}",
+            f"Balance: {format_etb(account.balance_cents)}\n\n"
+            f"Temporary customer password: {setup.temporary_password}\n\n"
+            "Give the account number and password to the customer privately "
+            "outside the app. They must change it at first sign-in.",
             parent=self.root,
         )
 
@@ -356,6 +637,58 @@ class BankManagementApp:
             messagebox.showerror("Could not update customer", str(error), parent=self.root)
             return
         self._refresh_all()
+
+    def _reset_customer_password(self) -> None:
+        account = self._selected_account()
+        if account is None:
+            return
+        if not messagebox.askyesno(
+            "Reset customer password",
+            f"Set a new temporary password for {account.full_name}?\n"
+            "Their current password will stop working.",
+            parent=self.root,
+        ):
+            return
+        temporary_password = simpledialog.askstring(
+            "Set temporary password",
+            "Enter a temporary password (8 to 128 characters):",
+            parent=self.root,
+            show="*",
+        )
+        if temporary_password is None:
+            return
+        confirmation = simpledialog.askstring(
+            "Confirm temporary password",
+            "Enter the same temporary password again:",
+            parent=self.root,
+            show="*",
+        )
+        if confirmation is None:
+            return
+        if temporary_password != confirmation:
+            messagebox.showerror(
+                "Passwords do not match",
+                "The temporary passwords were different. No password was changed.",
+                parent=self.root,
+            )
+            return
+        try:
+            temporary_password = self.database.reset_customer_password(
+                account.account_number, temporary_password
+            )
+        except ValueError as error:
+            messagebox.showerror(
+                "Could not reset password", str(error), parent=self.root,
+            )
+            return
+        messagebox.showinfo(
+            "One-time password",
+            f"Account number: {account.account_number}\n"
+            f"Temporary password: {temporary_password}\n\n"
+            "Give this password to the customer privately outside the app. "
+            "They must change it at their next sign-in.",
+            parent=self.root,
+        )
 
     def _money_action(self, action: str) -> None:
         account = self._selected_account()

@@ -5,7 +5,9 @@ A beginner-friendly desktop banking project built with Python, Tkinter, SQLite, 
 ## Features
 
 - Administrator sign-in with a salted PBKDF2 password hash.
-- Create customer accounts with unique ten-digit account numbers.
+- Create customer accounts with unique ten-digit account numbers and one-time passwords.
+- Customer sign-in to view an account's own balance and transaction history.
+- Customer password change at first sign-in and password reset by the administrator.
 - Deposit and withdraw Ethiopian Birr (ETB), with validation and balance checks.
 - View account balances and search active accounts by name, phone, or account number.
 - Update customer details and close accounts while preserving their transaction history.
@@ -58,7 +60,7 @@ No `pip install` step is required.
    ```
 
    On systems where `py -3` is unavailable, use `python bank_app.py`.
-7. Sign in with the first-run demo credentials:
+7. Sign in as administrator with the first-run demo credentials:
 
    ```text
    Username: bankadmin
@@ -66,6 +68,17 @@ No `pip install` step is required.
    ```
 
 The database is created automatically at `data/bank.db` the first time the program starts. It is excluded from Git because it contains local account data.
+
+## Customer sign-in
+
+1. Sign in as administrator and choose **New account**.
+2. Enter a temporary customer password (at least eight characters) and confirm it. The account-created message shows the account number and password you chose. Give both to the customer privately outside the app.
+3. Log out and choose **Customer sign in**.
+4. The customer enters their account number and temporary password. They must choose a new password of at least eight characters before opening the dashboard.
+5. The customer dashboard displays only that customer's balance and transaction history. Customers can change their password and refresh their account details. Cash deposits and withdrawals are handled by the administrator.
+6. If a customer forgets their password, the administrator selects their account, chooses **Reset customer password**, and enters and confirms a new temporary password. Share it privately outside the app; the customer must change it at the next sign-in.
+
+Existing accounts from an older version of the project are kept when the application starts. To enable customer sign-in for one of those accounts, the administrator selects it and uses **Reset customer password** to issue its first login password.
 
 ### Set a different first-run administrator password
 
@@ -93,7 +106,7 @@ Tests create temporary databases and do not change the app's `data/bank.db`.
 
 1. Sign in using the first-run credentials.
 2. Choose **New account** and enter a name, phone number, address, and opening balance such as `250.00`.
-3. Note the generated account number shown in the confirmation.
+3. Note the account number shown in the confirmation.
 4. Select that customer's row, choose **Deposit**, and enter `50.25`. Check that the balance increases by ETB 50.25.
 5. Choose **Withdraw** and enter `10.00`. Check that the balance decreases by ETB 10.00.
 6. Try a negative amount, zero amount, or withdrawal above the balance. Each should be rejected without changing the balance.
@@ -101,28 +114,33 @@ Tests create temporary databases and do not change the app's `data/bank.db`.
 8. Select the account and update its contact details. Check the transaction tab for the opening, deposit, and withdrawal records.
 9. Close the account and confirm that it disappears from the active customers list but remains in transaction history.
 10. Log out and sign in again. Account data should still be there because it is stored in SQLite.
+11. As administrator, create an account, choose and confirm a temporary password, then give the account number and password to the customer privately. Log out, choose **Customer sign in**, and enter the account number and password.
+12. Choose a new password when prompted. Confirm that the customer dashboard shows only that account's balance and transaction history.
+13. Log out and repeat customer sign-in with the new password. As administrator, use **Reset customer password** to set a different temporary password. Confirm the old customer password no longer works and the new temporary one requires a password change.
+
+The app does not send SMS or email. The administrator must share the temporary password with the customer outside the application (for example, in person or through a private channel they already use). The database stores only a password hash, so lost passwords must be reset rather than recovered.
 
 ## Sample output
 
-The desktop application opens with an administrator sign-in screen. After login, the dashboard shows active accounts, total balances, a customer table, and a transaction-history tab. Example confirmation and history values:
+The desktop application opens with an administrator sign-in screen and a **Customer sign in** option. When the administrator creates an account, the confirmation includes a one-time customer password. After customer login and the required password change, the customer sees their own balance and transaction history. Example administrator confirmation:
 
 ```text
 Account created
 Account number: 4839201746
 Customer: Abebe Kebede
 Balance: ETB 250.00
+Temporary customer password: (the password chosen by the administrator)
 
-Transaction History
-Type        Amount (ETB)    Balance after (ETB)
-Withdrawal  ETB 10.00       ETB 290.25
-Deposit     ETB 50.25       ETB 300.25
-Opening     ETB 250.00      ETB 250.00
+Customer dashboard
+Account: 4839201746
+Available balance: ETB 250.00
+Transaction history: Opening | ETB 250.00 | ETB 250.00
 ```
 
-Account numbers and transaction IDs are generated at runtime, so your output will differ.
+Account numbers and transaction IDs are generated at runtime, and passwords are chosen by the administrator, so your output will differ.
 
 ## Important safety note
 
-This application is for a student project. It does not implement production banking controls such as multi-user roles, authorization workflows, encrypted database files, backups, audit administration, regulatory checks, or hardened password recovery. Do not enter real customer information or use it to store or transfer real money. Change the demo password before presenting if practical.
+This application is for a student project. Customer screens limit the displayed account data, but the local SQLite database is not an encrypted or production-secure banking service. It does not implement production banking controls such as network security, encrypted database files, backups, audit administration, regulatory checks, or hardened password recovery. Do not enter real customer information or use it to store or transfer real money. Change the demo administrator password before presenting if practical.
 
 For the project explanation, schema details, code walkthrough, objectives, and sample viva questions, see [docs/PROJECT_REPORT.md](docs/PROJECT_REPORT.md).

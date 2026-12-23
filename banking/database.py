@@ -22,6 +22,13 @@ class Account:
     balance_cents: int
     created_at: str
     is_active: bool
+    must_change_password: bool = False
+
+
+@dataclass(frozen=True)
+class AccountSetup:
+    account: Account
+    temporary_password: str
 
 
 @dataclass(frozen=True)
@@ -84,7 +91,11 @@ class BankDatabase:
                         CHECK (balance_cents >= 0),
                     created_at TEXT NOT NULL,
                     is_active INTEGER NOT NULL DEFAULT 1
-                        CHECK (is_active IN (0, 1))
+                        CHECK (is_active IN (0, 1)),
+                    login_salt BLOB,
+                    login_password_hash BLOB,
+                    must_change_password INTEGER NOT NULL DEFAULT 1
+                        CHECK (must_change_password IN (0, 1))
                 );
 
                 CREATE TABLE IF NOT EXISTS transactions (
@@ -101,6 +112,21 @@ class BankDatabase:
                 );
                 """
             )
+            account_columns = {
+                row["name"]
+                for row in connection.execute("PRAGMA table_info(accounts)")
+            }
+            if "login_salt" not in account_columns:
+                connection.execute("ALTER TABLE accounts ADD COLUMN login_salt BLOB")
+            if "login_password_hash" not in account_columns:
+                connection.execute(
+                    "ALTER TABLE accounts ADD COLUMN login_password_hash BLOB"
+                )
+            if "must_change_password" not in account_columns:
+                connection.execute(
+                    "ALTER TABLE accounts ADD COLUMN must_change_password "
+                    "INTEGER NOT NULL DEFAULT 1"
+                )
             admin_count = connection.execute(
                 "SELECT COUNT(*) FROM admins"
             ).fetchone()[0]
@@ -156,7 +182,14 @@ class BankDatabase:
             balance_cents=row["balance_cents"],
             created_at=row["created_at"],
             is_active=bool(row["is_active"]),
+            must_change_password=bool(row["must_change_password"]),
         )
+
+    @staticmethod
+    def _validate_customer_password(password: str) -> str:
+        if not 8 <= len(password) <= 128:
+            raise ValueError("A customer password must be 8 to 128 characters.")
+        return password
 
     def create_account(
         self,
@@ -164,13 +197,20 @@ class BankDatabase:
         phone: str,
         address: str,
         opening_balance: str | int = "0",
-    ) -> Account:
-        """Create an account and record a non-zero opening balance."""
+        initial_password: str | None = None,
+    ) -> AccountSetup:
+        """Create an account and return its one-time customer password."""
         full_name, phone, address = self._validate_customer(
             full_name, phone, address
         )
         balance_cents = to_cents(opening_balance, allow_zero=True)
         created_at = datetime.now().astimezone().isoformat(timespec="seconds")
+        temporary_password = (
+            self._validate_customer_password(initial_password)
+            if initial_password is not None
+            else secrets.token_urlsafe(9)
+        )
+        login_salt, login_password_hash = hash_password(temporary_password)
 
         with self._connection() as connection:
             for _ in range(10):
@@ -179,8 +219,9 @@ class BankDatabase:
                     """
                     INSERT INTO accounts (
                         account_number, full_name, phone, address,
-                        balance_cents, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?)
+                        balance_cents, created_at, login_salt,
+                        login_password_hash, must_change_password
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
                     ON CONFLICT(account_number) DO NOTHING
                     """,
                     (
@@ -190,6 +231,8 @@ class BankDatabase:
                         address,
                         balance_cents,
                         created_at,
+                        login_salt,
+                        login_password_hash,
                     ),
                 )
                 if cursor.rowcount == 0:
@@ -212,7 +255,74 @@ class BankDatabase:
                 "SELECT * FROM accounts WHERE account_number = ?",
                 (account_number,),
             ).fetchone()
+        return AccountSetup(self._account_from_row(row), temporary_password)
+
+    def authenticate_customer(
+        self, account_number: str, password: str
+    ) -> Account | None:
+        """Authenticate an active customer and return only their account."""
+        with self._connection() as connection:
+            row = connection.execute(
+                """
+                SELECT * FROM accounts
+                WHERE account_number = ? AND is_active = 1
+                  AND login_salt IS NOT NULL AND login_password_hash IS NOT NULL
+                """,
+                (account_number.strip(),),
+            ).fetchone()
+        if row is None or not verify_password(
+            password, row["login_salt"], row["login_password_hash"]
+        ):
+            return None
         return self._account_from_row(row)
+
+    def change_customer_password(
+        self, account_number: str, current_password: str, new_password: str
+    ) -> None:
+        """Change a customer's password after verifying their current password."""
+        account_number = account_number.strip()
+        new_password = self._validate_customer_password(new_password)
+        account = self.authenticate_customer(account_number, current_password)
+        if account is None:
+            raise ValueError("The current password is incorrect.")
+
+        salt, password_hash = hash_password(new_password)
+        with self._connection() as connection:
+            cursor = connection.execute(
+                """
+                UPDATE accounts
+                SET login_salt = ?, login_password_hash = ?,
+                    must_change_password = 0
+                WHERE account_number = ? AND is_active = 1
+                """,
+                (salt, password_hash, account_number),
+            )
+            if cursor.rowcount == 0:
+                raise ValueError("The account was not found or is already closed.")
+
+    def reset_customer_password(
+        self, account_number: str, temporary_password: str | None = None
+    ) -> str:
+        """Set a one-time password for an active account; administrator-only."""
+        temporary_password = (
+            self._validate_customer_password(temporary_password)
+            if temporary_password is not None
+            else secrets.token_urlsafe(9)
+        )
+        salt, password_hash = hash_password(temporary_password)
+        with self._connection() as connection:
+            cursor = connection.execute(
+                """
+                UPDATE accounts
+                SET login_salt = ?, login_password_hash = ?,
+                    must_change_password = 1
+                WHERE account_number = ? AND is_active = 1
+                """,
+                (salt, password_hash, account_number.strip()),
+            )
+            if cursor.rowcount == 0:
+                raise ValueError("The account was not found or is already closed.")
+        return temporary_password
 
     def get_account(self, account_number: str) -> Account | None:
         with self._connection() as connection:

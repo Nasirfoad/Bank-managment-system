@@ -8,7 +8,7 @@
 
 ## 1. Abstract
 
-The Bank Management System is a desktop application that demonstrates how a small banking workflow can be organized using Python, object-oriented programming, Tkinter, and SQLite. An administrator can create customer accounts, search and update customer details, deposit or withdraw funds, check balances, and review transaction history. The application stores money as integer cents to avoid common floating-point rounding errors. SQLite transactions keep each balance change and its history record together. This software is for educational use and is not a real banking system.
+The Bank Management System is a desktop application that demonstrates how a small banking workflow can be organized using Python, object-oriented programming, Tkinter, and SQLite. An administrator can create customer accounts, search and update customer details, deposit or withdraw funds, check balances, and review transaction history. Customers can sign in with their account number and a one-time password, change that password, and view their own balance and transaction history. The application stores money as integer cents to avoid common floating-point rounding errors. SQLite transactions keep each balance change and its history record together. This software is for educational use and is not a real banking system.
 
 ## 2. Problem statement
 
@@ -23,6 +23,8 @@ To design and implement a beginner-friendly desktop bank-management demonstratio
 ### Specific objectives
 
 - Create an administrator login screen.
+- Provide separate administrator and customer sign-in experiences.
+- Let customers change their one-time password and view their own account information.
 - Store customer accounts and transactions persistently in SQLite.
 - Generate a unique account number when a customer account is created.
 - Support deposits, withdrawals, balance checks, and transaction history.
@@ -32,7 +34,7 @@ To design and implement a beginner-friendly desktop bank-management demonstratio
 
 ## 4. Scope and limitations
 
-The application supports one local administrator and a local SQLite file. Closing an account hides it from active account searches but keeps its record and transactions for the history screen. This preserves the demonstration audit trail. The application does not connect to a bank, process payments, provide customer sign-in, or implement production-grade banking security and operations.
+The application supports a local administrator and customer logins in a local SQLite file. Customers can view their own account from the customer dashboard; the administrator handles cash deposits and withdrawals. Closing an account hides it from active account searches but keeps its record and transactions for the history screen. This preserves the demonstration audit trail. The application does not connect to a bank, process payments, or implement production-grade banking security and operations. Customer dashboard restrictions are application behavior, not a substitute for OS-level protection or an encrypted database.
 
 ## 5. Technologies
 
@@ -82,8 +84,8 @@ data/                       # Created when the program first runs
 | Column | Type | Purpose |
 |---|---|---|
 | `username` | TEXT, primary key | Administrator login name |
-| `salt` | BLOB | Random per-password salt |
-| `password_hash` | BLOB | PBKDF2-HMAC-SHA256 output, not the plain password |
+| `salt` | BLOB | Random per-administrator-password salt |
+| `password_hash` | BLOB | Administrator PBKDF2-HMAC-SHA256 output, not the plain password |
 
 ### `accounts`
 
@@ -96,6 +98,9 @@ data/                       # Created when the program first runs
 | `balance_cents` | INTEGER | Balance in cents; constrained to be nonnegative |
 | `created_at` | TEXT | Local time with timezone offset |
 | `is_active` | INTEGER | `1` for active, `0` for closed |
+| `login_salt` | BLOB | Random salt for the customer's password |
+| `login_password_hash` | BLOB | Customer PBKDF2-HMAC-SHA256 password hash |
+| `must_change_password` | INTEGER | Requires changing the issued password at next sign-in |
 
 ### `transactions`
 
@@ -113,12 +118,14 @@ Amounts are stored as whole cents, not binary floating-point numbers. For exampl
 ## 8. Program workflow
 
 1. `bank_app.py` creates the database object and calls `initialize()`.
-2. Initialization creates missing tables and stores a salted password hash for the first administrator, if no admin exists.
-3. The Tkinter login screen checks the entered username and password.
-4. After a successful login, the dashboard loads active customers, summary totals, and recent transactions from SQLite.
-5. An account action calls a `BankDatabase` method; it does not edit the displayed balance directly.
-6. Deposits and withdrawals validate the amount and use one SQLite transaction to update the balance and insert its history record together.
-7. The GUI refreshes its tables from the database, so displayed data reflects what was saved.
+2. Initialization creates the tables, adds customer-login columns to older databases if needed, and creates the first administrator if no admin exists.
+3. The sign-in screen lets the user choose administrator or customer login.
+4. When the administrator creates an account, they choose and confirm a temporary password. The database saves only its salted hash and returns the password so the administrator can share it privately outside the app.
+5. A customer's account number and password are checked against active account records. The customer must change a one-time password before opening the dashboard.
+6. The customer dashboard loads that customer's balance and transactions using the signed-in account number; it does not show the administrator's all-account view.
+7. An administrator account action calls a `BankDatabase` method; it does not edit the displayed balance directly.
+8. Deposits and withdrawals validate the amount and use one SQLite transaction to update the balance and insert its history record together.
+9. The GUI refreshes its tables from the database, so displayed data reflects what was saved.
 
 ## 9. Simple algorithms
 
@@ -191,6 +198,10 @@ The notes below explain the important statements and why they are used. Open the
 - SQL `CREATE TABLE IF NOT EXISTS` statements create each table once and add database-level checks such as a nonnegative account balance.
 - SQL `?` placeholders bind user values as data. They should be used instead of building SQL by joining user-entered strings into a query.
 - `authenticate()` selects the stored salt and password hash for the supplied username, then verifies the entered password.
+- `authenticate_customer()` checks the account number, password hash, and active status, then returns that account's information.
+- `create_account()` accepts an administrator-chosen temporary password, saves only its salted hash, and returns it for the administrator to share privately.
+- `change_customer_password()` verifies the current password and saves a new salted hash.
+- `reset_customer_password()` lets the administrator invalidate a forgotten password and set a new temporary password.
 - `_validate_customer()` removes extra spaces and checks that a name, plausible phone number, and address are present and within their length limits.
 - `create_account()` validates inputs, generates random numbers, and relies on the account-number primary key to reject duplicates. A nonzero opening amount is also recorded as an `opening` transaction.
 - `list_accounts()` returns active accounts and optionally filters them by account number, customer name, or phone number.
@@ -207,6 +218,9 @@ The notes below explain the important statements and why they are used. Open the
 - `BankManagementApp.__init__()` keeps references to the root window and database, configures the theme, and displays the login form.
 - `_show_login()` builds labeled username and password fields. The password entry uses `show="*"` to mask typed characters.
 - `_login()` calls the database authentication method. A failed login shows a message and clears the password; a successful login builds the dashboard.
+- `_show_customer_login()` and `_customer_login()` provide separate customer sign-in using an account number. A first-time customer must complete the password-change dialog before continuing.
+- `_show_customer_dashboard()` displays the signed-in customer's balance and transaction history, with refresh and password-change controls.
+- `_reset_customer_password()` lets the administrator set a new temporary password when a customer cannot sign in.
 - `_show_dashboard()` creates the blue header, account summary cards, customer tab, and transaction tab.
 - `ttk.Treeview` displays rows of customer and transaction data in a table.
 - `_selected_account()` checks that the user selected a row before an account-specific action can proceed.
@@ -221,7 +235,7 @@ The notes below explain the important statements and why they are used. Open the
 - `setUp()` creates a temporary database for each test, keeping real project data out of test runs.
 - `assertRaises(ValueError)` checks that invalid input is rejected.
 - `subTest()` reports which invalid sample failed without hiding the other cases.
-- The tests check password verification, unique accounts, deposit and withdrawal behavior, transaction history, customer search/update/close, input validation, and balance summaries.
+- The tests check administrator and customer login, password changes and resets, database migration, unique accounts, deposit and withdrawal behavior, transaction history, customer search/update/close, input validation, and balance summaries.
 
 ## 11. Object-oriented programming used
 
@@ -256,15 +270,13 @@ Account created
 Account number: 4839201746
 Customer: Abebe Kebede
 Balance: ETB 250.00
-
-Dashboard
-Active accounts: 1
-Total customer balance: ETB 290.25
+Temporary customer password: (chosen by the administrator)
 
 Transaction history
-Withdrawal | ETB 10.00 | Balance after ETB 290.25
-Deposit    | ETB 50.25 | Balance after ETB 300.25
-Opening    | ETB 250.00 | Balance after ETB 250.00
+Opening | ETB 250.00 | Balance after ETB 250.00
+
+Customer dashboard
+Available balance: ETB 250.00
 ```
 
 The account number above is an illustration; each account gets a randomly generated number.
@@ -295,16 +307,22 @@ It ensures that updating the account balance and inserting the corresponding his
 **8. How is a password stored?**  
 The program stores a salted PBKDF2-HMAC-SHA256 hash rather than plain-text password characters.
 
-**9. What happens when an account is closed?**  
-It becomes inactive and disappears from the active account list, while the database retains the account and transaction records.
+**9. How does a customer sign in?**
+The administrator chooses a temporary password when creating the account, then gives the account number and password to the customer privately outside the app. The customer signs in and changes that password before using their dashboard.
 
-**10. What is encapsulation in your project?**  
+**10. What can a customer see and do?**
+The customer dashboard shows that customer's balance and transaction history and allows them to change their password. Cash deposits and withdrawals are performed by the administrator in this project.
+
+**11. What happens when an account is closed?**
+It becomes inactive and disappears from the active account list, while the database retains the account and transaction records. The customer can no longer sign in.
+
+**12. What is encapsulation in your project?**
 Banking and SQL operations are grouped behind methods on `BankDatabase`, while `BankManagementApp` handles the interface and calls those methods.
 
-**11. Why did you use `try` and `except`?**  
+**13. Why did you use `try` and `except`?**
 They let the program show understandable validation errors, for example when an amount is invalid or a withdrawal exceeds the balance.
 
-**12. How would you improve this project for real-world use?**  
+**14. How would you improve this project for real-world use?**
 It would need a security review, authorization and roles, encrypted storage and transport, backups, audit controls, monitoring, recovery procedures, and professional compliance review. The current program is a classroom demonstration only.
 
 ## 16. Conclusion
